@@ -185,7 +185,7 @@
   let PER_PAGE = 5;
   try { PER_PAGE = Number(localStorage.getItem('spynet_por_pagina')) || 5; } catch (e) {}
   const UI = {
-    mov: { q: '', tipo: '', mes: '', met: '', page: 1, per: PER_PAGE },
+    mov: { q: '', tipo: '', anio: '', mes: '', met: '', page: 1, per: PER_PAGE },
     cli: { q: '', tab: 'todos', page: 1, per: PER_PAGE },
     rou: { q: '', tab: 'Pendiente', page: 1, per: PER_PAGE, sel: new Set() },
     imp: { tipo: 'clientes', estadoDef: 'Cancelado', routerDef: 'Pendiente', modo: 'agregar', wb: null, sheet: '', rows: [], headers: [], headerRow: 0, map: {}, fileName: '' }
@@ -273,7 +273,11 @@
 
     $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="pdf-panel">${ic('pdf')}Informe PDF</button><button class="btn btn-ghost" data-act="go-import">${ic('upload')}Importar Excel</button><button class="btn btn-primary" data-act="new-mov">${ic('plus')}Nuevo movimiento</button>`;
 
-    el.innerHTML = `
+    const diasResp = DB.config.lastBackup ? Math.floor((new Date(today()) - new Date(DB.config.lastBackup)) / 86400000) : null;
+    const aviso = (DB.clientes.length || DB.movimientos.length) && (diasResp === null || diasResp > 30)
+      ? `<div class="info">${ic('alert')}<div><b>Recuerde descargar un respaldo.</b> ${diasResp === null ? 'Todavía no descargó ninguno.' : 'El último fue hace ' + diasResp + ' días.'} Sus datos están solo en este navegador. <a href="#ajustes" style="font-weight:700;text-decoration:underline">Ir a Ajustes</a></div></div>` : '';
+    const delMes = (fn) => DB.clientes.filter((c) => fn(c)).length;
+    el.innerHTML = `${aviso}
       <div class="grid kpis">
         ${kpi('Ingresos del mes', money(ing), MESES_L[now.getMonth()] + ' ' + now.getFullYear(), 'in', 'c-sky', 'var(--sky)')}
         ${kpi('Egresos del mes', money(egr), MESES_L[now.getMonth()] + ' ' + now.getFullYear(), 'out', 'c-orange', 'var(--orange)')}
@@ -281,11 +285,12 @@
         ${kpi('Clientes activos', act.toLocaleString('es-PY'), DB.clientes.length + ' clientes registrados', 'usercheck', 'c-sky', 'var(--sky)')}
       </div>
       <div class="grid kpis">
-        ${kpi('Cancelados', can.toLocaleString('es-PY'), 'Clientes dados de baja', 'userx', 'c-red', 'var(--red)', 'clientes', 'Cancelado')}
-        ${kpi('Bloqueados', blo.toLocaleString('es-PY'), 'Servicio suspendido', 'lock', 'c-orange', 'var(--orange)', 'clientes', 'Bloqueado')}
+        ${kpi('Cancelados', can.toLocaleString('es-PY'), delMes((c) => c.estado === 'Cancelado' && (c.fechaEstado || '').startsWith(ym)) + ' cancelados este mes', 'userx', 'c-red', 'var(--red)', 'clientes', 'Cancelado')}
+        ${kpi('Bloqueados', blo.toLocaleString('es-PY'), delMes((c) => c.estado === 'Bloqueado' && (c.fechaEstado || '').startsWith(ym)) + ' bloqueados este mes', 'lock', 'c-orange', 'var(--orange)', 'clientes', 'Bloqueado')}
         ${kpi('Routers por retirar', pen.length.toLocaleString('es-PY'), 'Falta retirar el equipo', 'clock', 'c-orange', 'var(--orange)', 'routers', 'Pendiente')}
-        ${kpi('Routers retirados', ret.toLocaleString('es-PY'), 'Equipos recuperados', 'router', 'c-green', 'var(--green)', 'routers', 'Retirado')}
+        ${kpi('Routers retirados', ret.toLocaleString('es-PY'), delMes((c) => esRet(c) && (c.fechaRetiro || '').startsWith(ym)) + ' retirados este mes', 'router', 'c-green', 'var(--green)', 'routers', 'Retirado')}
       </div>
+      ${resumenAnioHTML()}
       <div class="card">
         <div class="card-title">${ic('wallet')}Por método de pago · ${MESES_L[now.getMonth()]} ${now.getFullYear()}<a href="#movimientos" class="right small c-sky" style="font-weight:600">Ver movimientos</a></div>
         <div class="mgrid flat">${metodoCards(mesMov)}</div>
@@ -316,6 +321,17 @@
         </div>
       </div>`;
   }
+  function resumenAnioHTML() {
+    const yy = today().slice(0, 4), l = DB.movimientos.filter((m) => (m.fecha || '').startsWith(yy));
+    const i = l.filter((m) => m.tipo === 'Ingreso').reduce((a, m) => a + m.monto, 0), e = l.filter((m) => m.tipo === 'Egreso').reduce((a, m) => a + m.monto, 0);
+    const pm = porMetodo(l), ef = pm.find((x) => x.metodo === 'Efectivo'), tr = pm.find((x) => x.metodo === 'Transferencia');
+    return `<div class="card"><div class="card-title">${ic('chart')}Acumulado del año ${yy}<a href="#movimientos" data-act="ver-anio" class="right small c-sky" style="font-weight:600">Ver el año</a></div>
+      <div class="ygrid">
+        <div><div class="l">Ingresos</div><div class="v c-sky">${money(i)}</div><div class="s">Efectivo ${money(ef.ing)} · Transf. ${money(tr.ing)}</div></div>
+        <div><div class="l">Egresos</div><div class="v c-orange">${money(e)}</div><div class="s">Efectivo ${money(ef.egr)} · Transf. ${money(tr.egr)}</div></div>
+        <div><div class="l">Saldo del año</div><div class="v ${i - e >= 0 ? 'c-green' : 'c-red'}">${money(i - e)}</div><div class="s">${l.length} movimientos</div></div>
+      </div></div>`;
+  }
   function kpi(label, value, foot, icon, cls, accent, link, tab) {
     const attrs = link ? ` style="--accent:${accent};cursor:pointer" data-act="kpi-go" data-link="${link}" data-tab="${tab}"` : ` style="--accent:${accent}"`;
     return `<div class="kpi"${attrs}><div class="kpi-head"><span class="kpi-label">${label}</span><span class="kpi-icon ${cls}">${ic(icon)}</span></div>
@@ -323,9 +339,29 @@
   }
 
   /* ---------------- Movimientos ---------------- */
+  function aniosMov() {
+    const ys = new Set(DB.movimientos.map((m) => (m.fecha || '').slice(0, 4)).filter((y) => /^\d{4}$/.test(y)));
+    ys.add(today().slice(0, 4));
+    return Array.from(ys).sort().reverse();
+  }
+  // Tabla mes a mes de un año, separando efectivo y transferencia
+  function filasAnio(list, anio) {
+    const rows = []; let tot = { ie: 0, it: 0, ee: 0, et: 0, i: 0, e: 0 };
+    for (let k = 1; k <= 12; k++) {
+      const key = anio + '-' + String(k).padStart(2, '0');
+      const l = list.filter((m) => (m.fecha || '').startsWith(key));
+      const pm = porMetodo(l), ef = pm.find((x) => x.metodo === 'Efectivo'), tr = pm.find((x) => x.metodo === 'Transferencia');
+      const i = l.filter((m) => m.tipo === 'Ingreso').reduce((a, m) => a + m.monto, 0), e = l.filter((m) => m.tipo === 'Egreso').reduce((a, m) => a + m.monto, 0);
+      tot = { ie: tot.ie + ef.ing, it: tot.it + tr.ing, ee: tot.ee + ef.egr, et: tot.et + tr.egr, i: tot.i + i, e: tot.e + e };
+      rows.push([MESES_L[k - 1].charAt(0).toUpperCase() + MESES_L[k - 1].slice(1), money(ef.ing), money(tr.ing), money(ef.egr), money(tr.egr), money(i), money(e), money(i - e)]);
+    }
+    return { rows, foot: ['Total ' + anio, money(tot.ie), money(tot.it), money(tot.ee), money(tot.et), money(tot.i), money(tot.e), money(tot.i - tot.e)] };
+  }
+  const anioCols = { 0: { fontStyle: 'bold' }, 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', textColor: [3, 105, 161] }, 6: { halign: 'right', textColor: [234, 88, 12] }, 7: { halign: 'right', fontStyle: 'bold' } };
+  const anioHead = ['Mes', 'Ingreso efectivo', 'Ingreso transf.', 'Egreso efectivo', 'Egreso transf.', 'Total ingresos', 'Total egresos', 'Saldo'];
   function filteredMov() {
     const f = UI.mov, q = norm(f.q);
-    return DB.movimientos.filter((m) => (!f.tipo || m.tipo === f.tipo) && (!f.met || grupoMetodo(m) === f.met) && (!f.mes || (m.fecha || '').startsWith(f.mes)) &&
+    return DB.movimientos.filter((m) => (!f.tipo || m.tipo === f.tipo) && (!f.met || grupoMetodo(m) === f.met) && (!f.anio || (m.fecha || '').startsWith(f.anio)) && (!f.mes || (m.fecha || '').slice(5, 7) === f.mes) &&
       (!q || norm([m.concepto, m.categoria, m.metodo, m.cliente].join(' ')).includes(q)))
       .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   }
@@ -337,8 +373,9 @@
         <div class="search">${ic('search')}<input id="mq" placeholder="Buscar por concepto, categoría, cliente…" value="${esc(f.q)}"></div>
         <select class="input" id="mtipo"><option value="">Todos los tipos</option><option ${f.tipo === 'Ingreso' ? 'selected' : ''}>Ingreso</option><option ${f.tipo === 'Egreso' ? 'selected' : ''}>Egreso</option></select>
         <select class="input" id="mmet"><option value="">Todos los métodos</option>${Array.from(new Set(['Efectivo', 'Transferencia'].concat(DB.movimientos.map(grupoMetodo)))).map((x) => `<option ${f.met === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
-        <input type="month" class="input" id="mmes" value="${f.mes}" title="Filtrar por mes">
-        ${f.q || f.tipo || f.mes || f.met ? `<button class="btn btn-ghost btn-sm" data-act="mov-clear">${ic('x')}Limpiar</button>` : ''}
+        <select class="input" id="manio"><option value="">Todos los años</option>${aniosMov().map((y) => `<option ${f.anio === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        <select class="input" id="mmes"><option value="">Todos los meses</option>${MESES_L.map((n, i) => { const v = String(i + 1).padStart(2, '0'); return `<option value="${v}" ${f.mes === v ? 'selected' : ''}>${n.charAt(0).toUpperCase() + n.slice(1)}</option>`; }).join('')}</select>
+        ${f.q || f.tipo || f.anio || f.mes || f.met ? `<button class="btn btn-ghost btn-sm" data-act="mov-clear">${ic('x')}Limpiar</button>` : ''}
       </div>
       <div class="summary" id="msum"></div>
       <div class="mgrid" id="mmet-cards"></div>
@@ -368,6 +405,7 @@
     $('#mq').addEventListener('input', (e) => { f.q = e.target.value; f.page = 1; upd(); });
     $('#mtipo').addEventListener('change', (e) => { f.tipo = e.target.value; f.page = 1; renderMov(el); });
     $('#mmes').addEventListener('change', (e) => { f.mes = e.target.value; f.page = 1; renderMov(el); });
+    $('#manio').addEventListener('change', (e) => { f.anio = e.target.value; f.page = 1; renderMov(el); });
     $('#mmet').addEventListener('change', (e) => { f.met = e.target.value; f.page = 1; renderMov(el); });
   }
   function movForm(m) {
@@ -817,20 +855,28 @@
     const I = UI.imp;
     let added = 0, updated = 0;
     if (I.tipo === 'clientes') {
-      if (I.modo === 'reemplazar') DB.clientes = [];
-      const byCod = new Map(), byDoc = new Map(), byName = new Map();
-      DB.clientes.forEach((c) => { if (c.codigo) byCod.set(norm(c.codigo), c); if (c.documento) byDoc.set(norm(c.documento), c); byName.set(norm(c.nombre), c); });
+      const habia = DB.clientes.length > 0, hoy = today();
+      const byCod = new Map(), byDoc = new Map(), byName = new Map(), vistos = new Set();
+      const idx = (c) => { if (c.codigo) byCod.set(norm(c.codigo), c); if (c.documento) byDoc.set(norm(c.documento), c); byName.set(norm(c.nombre), c); };
+      DB.clientes.forEach(idx);
       recs.forEach((r) => {
         const ex = (r.codigo && byCod.get(norm(r.codigo))) || (r.documento && byDoc.get(norm(r.documento))) || (!r.codigo && !r.documento && byName.get(norm(r.nombre)));
         if (ex) {
+          const antes = { estado: ex.estado, router: ex.router, fechaRetiro: ex.fechaRetiro };
           Object.keys(r).forEach((k) => { if (r[k] !== '' && r[k] != null) ex[k] = r[k]; });
-          if (I.map.router == null && ex.router === 'Retirado' && r.router === 'Pendiente') ex.router = 'Retirado'; // no perder retiros ya marcados
-          updated++;
+          // No perder los routers ya marcados como retirados en el sistema
+          if (I.map.router == null && antes.router === 'Retirado') { ex.router = 'Retirado'; ex.fechaRetiro = antes.fechaRetiro || ex.fechaRetiro; }
+          // Si el Excel no trae fecha, se registra el día en que cambió el estado
+          if (I.map.fechaEstado == null && antes.estado !== ex.estado) ex.fechaEstado = hoy;
+          vistos.add(ex.id); updated++;
         } else {
-          const c = Object.assign({ id: uid() }, r); DB.clientes.push(c); added++;
-          if (c.codigo) byCod.set(norm(c.codigo), c); if (c.documento) byDoc.set(norm(c.documento), c); byName.set(norm(c.nombre), c);
+          const c = Object.assign({ id: uid() }, r);
+          if (I.map.fechaEstado == null && habia && c.estado !== 'Activo' && !c.fechaEstado) c.fechaEstado = hoy;
+          DB.clientes.push(c); idx(c); vistos.add(c.id); added++;
         }
       });
+      // Reemplazar: quedan solo los clientes del Excel nuevo, pero conservando sus retiros
+      if (I.modo === 'reemplazar') DB.clientes = DB.clientes.filter((c) => vistos.has(c.id));
     } else {
       if (I.modo === 'reemplazar') DB.movimientos = [];
       const sig = (m) => [m.fecha, m.tipo, Math.round(m.monto), norm(m.concepto), norm(m.cliente)].join('|');
@@ -873,6 +919,16 @@
         </div>
       </div>
       <div class="card">
+        <div class="card-title">${ic('db')}Espacio y archivo por año</div>
+        ${(() => { const used = new Blob([localStorage.getItem(KEY) || '']).size, max = 5 * 1024 * 1024, pct = Math.min(100, Math.round(used * 100 / max));
+          return `<p class="muted" style="margin-bottom:10px">Espacio usado en este navegador: <b class="${pct > 75 ? 'c-red' : 'c-dark'}">${(used / 1024).toFixed(0)} KB</b> de aprox. 5.000 KB (${pct}%).</p><div class="progress" style="margin-bottom:16px"><div style="width:${Math.max(pct, 1)}%"></div></div>`; })()}
+        <p class="muted" style="margin-bottom:14px">Cuando cierre un año, descargue su informe PDF anual y un respaldo. Luego puede archivar ese año para liberar espacio: se descarga un respaldo solo de ese año y se borran sus movimientos de aquí. Los clientes no se tocan.</p>
+        <div class="toolbar">
+          <select class="input" id="aAnio">${aniosMov().filter((y) => y < today().slice(0, 4)).map((y) => `<option>${y}</option>`).join('') || '<option value="">No hay años anteriores</option>'}</select>
+          <button class="btn btn-ghost" data-act="archivar">${ic('db')}Archivar año</button>
+        </div>
+      </div>
+      <div class="card">
         <div class="card-title c-red">${ic('trash')}Zona de borrado</div>
         <div class="toolbar">
           <button class="btn btn-danger" data-act="wipe" data-what="clientes">${ic('trash')}Borrar clientes</button>
@@ -887,6 +943,11 @@
         try {
           const d = JSON.parse(rd.result);
           if (!d || !Array.isArray(d.clientes) || !Array.isArray(d.movimientos)) throw new Error('formato');
+          if (d.archivo) {
+            const ids = new Set(DB.movimientos.map((m) => m.id)); const add = d.movimientos.filter((m) => !ids.has(m.id));
+            confirmBox('Recuperar año ' + d.archivo, `Se agregarán ${add.length} movimientos de ${d.archivo}. Sus datos actuales no se borran.`, 'Recuperar', () => { DB.movimientos = DB.movimientos.concat(add); save(); render(); toast('Año ' + d.archivo + ' recuperado'); });
+            return;
+          }
           confirmBox('Restaurar respaldo', `Se reemplazarán los datos actuales por ${d.clientes.length} clientes y ${d.movimientos.length} movimientos.`, 'Restaurar', () => { DB = { config: Object.assign({}, DEFAULT.config, d.config || {}), clientes: d.clientes, movimientos: d.movimientos }; save(); render(); toast('Respaldo restaurado'); });
         } catch (err) { toast('Archivo de respaldo no válido', true); }
       };
@@ -973,7 +1034,7 @@
   }
   const descFiltro = () => {
     const f = UI.mov, p = [];
-    if (f.mes) { const [y, m] = f.mes.split('-'); p.push(MESES_L[Number(m) - 1] + ' ' + y); } else p.push('Todos los meses');
+    p.push((f.mes ? MESES_L[Number(f.mes) - 1] + ' ' : (f.anio ? 'Año ' : 'Todos los meses')) + (f.anio || (f.mes ? '(todos los años)' : '')));
     if (f.tipo) p.push(f.tipo + 's'); if (f.met) p.push(f.met); if (f.q) p.push('Búsqueda: ' + f.q);
     return p.join(' · ');
   };
@@ -991,6 +1052,11 @@
     pdfSection(doc, 'Resumen');
     pdfCards(doc, [{ label: 'Total ingresos', value: money(i), color: C.sky }, { label: 'Total egresos', value: money(e), color: C.orange }, { label: 'Saldo', value: money(i - e), color: i - e >= 0 ? C.green : C.red }, { label: 'Movimientos', value: String(list.length), color: C.navy }]);
     pdfSection(doc, 'Por método de pago'); metodoTable(doc, list);
+    if (UI.mov.anio && !UI.mov.mes) {
+      const fa = filasAnio(list, UI.mov.anio);
+      pdfSection(doc, 'Resumen mes a mes · ' + UI.mov.anio);
+      pdfTable(doc, anioHead, fa.rows, { foot: fa.foot, columnStyles: anioCols });
+    }
     pdfSection(doc, 'Detalle de movimientos');
     pdfTable(doc, ['Fecha', 'Tipo', 'Concepto', 'Categoría', 'Cliente', 'Método', 'Monto'],
       list.map((m) => [fdate(m.fecha), m.tipo, m.concepto, m.categoria || '—', m.cliente || '—', m.metodo || '—', (m.tipo === 'Ingreso' ? '+ ' : '- ') + money(m.monto)]),
@@ -1044,16 +1110,9 @@
     pdfSection(doc, 'Finanzas del mes · ' + mesTxt);
     pdfCards(doc, [{ label: 'Ingresos del mes', value: money(sum(mes, 'Ingreso')), color: C.sky }, { label: 'Egresos del mes', value: money(sum(mes, 'Egreso')), color: C.orange }, { label: 'Saldo del mes', value: money(sum(mes, 'Ingreso') - sum(mes, 'Egreso')), color: sum(mes, 'Ingreso') - sum(mes, 'Egreso') >= 0 ? C.green : C.red }, { label: 'Saldo total', value: money(sum(DB.movimientos, 'Ingreso') - sum(DB.movimientos, 'Egreso')), color: sum(DB.movimientos, 'Ingreso') - sum(DB.movimientos, 'Egreso') >= 0 ? C.navy : C.red }]);
     pdfSection(doc, 'Por método de pago · ' + mesTxt); metodoTable(doc, mes);
-    pdfSection(doc, 'Últimos 6 meses');
-    const rows = [];
-    for (let k = 5; k >= 0; k--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - k, 1), key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-      const l = DB.movimientos.filter((m) => (m.fecha || '').startsWith(key)), pm = porMetodo(l);
-      const ef = pm.find((x) => x.metodo === 'Efectivo'), tr = pm.find((x) => x.metodo === 'Transferencia');
-      rows.push([MESES_L[d.getMonth()] + ' ' + d.getFullYear(), money(ef.ing), money(tr.ing), money(sum(l, 'Ingreso')), money(sum(l, 'Egreso')), money(sum(l, 'Ingreso') - sum(l, 'Egreso'))]);
-    }
-    pdfTable(doc, ['Mes', 'Ingreso efectivo', 'Ingreso transf.', 'Total ingresos', 'Total egresos', 'Saldo'], rows,
-      { columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right', textColor: C.skyD }, 4: { halign: 'right', textColor: C.orange }, 5: { halign: 'right', fontStyle: 'bold' } } });
+    const yy = today().slice(0, 4), fa = filasAnio(DB.movimientos, yy);
+    pdfSection(doc, 'Año ' + yy + ' mes a mes');
+    pdfTable(doc, anioHead, fa.rows, { foot: fa.foot, columnStyles: anioCols, fontSize: 8 });
     const cnt = (e) => DB.clientes.filter((c) => c.estado === e).length;
     const pen = DB.clientes.filter(esPend), ret = DB.clientes.filter(esRet).length;
     pdfSection(doc, 'Clientes y routers');
@@ -1096,11 +1155,12 @@
     const id = b.dataset.id, act = b.dataset.act;
     switch (act) {
       case 'go-import': location.hash = '#importar'; break;
+      case 'ver-anio': UI.mov = Object.assign(UI.mov, { anio: today().slice(0, 4), mes: '', page: 1 }); break;
       case 'kpi-go': if (b.dataset.link === 'clientes') { UI.cli.tab = b.dataset.tab; UI.cli.page = 1; } else { UI.rou.tab = b.dataset.tab; UI.rou.page = 1; UI.rou.sel.clear(); } location.hash = '#' + b.dataset.link; break;
       case 'new-mov': movForm(); break;
       case 'edit-mov': movForm(DB.movimientos.find((m) => m.id === id)); break;
       case 'del-mov': confirmBox('Eliminar movimiento', 'Esta acción no se puede deshacer.', 'Eliminar', () => { DB.movimientos = DB.movimientos.filter((m) => m.id !== id); save(); render(); toast('Movimiento eliminado'); }); break;
-      case 'mov-clear': UI.mov = Object.assign(UI.mov, { q: '', tipo: '', mes: '', met: '', page: 1 }); render(); break;
+      case 'mov-clear': UI.mov = Object.assign(UI.mov, { q: '', tipo: '', anio: '', mes: '', met: '', page: 1 }); render(); break;
       case 'new-cli': cliForm(); break;
       case 'edit-cli': cliForm(DB.clientes.find((c) => c.id === id)); break;
       case 'del-cli': confirmBox('Eliminar cliente', 'Esta acción no se puede deshacer.', 'Eliminar', () => { DB.clientes = DB.clientes.filter((c) => c.id !== id); save(); render(); toast('Cliente eliminado'); }); break;
@@ -1122,7 +1182,16 @@
       case 'exp-rou': exportXLSX([['Falta retirar', DB.clientes.filter(esPend).map(cliRow)], ['Ya retirados', DB.clientes.filter(esRet).map(cliRow)]], 'routers'); break;
       case 'exp-all': exportXLSX([['Movimientos', DB.movimientos.map(movRow)], ['Cancelados', DB.clientes.filter((c) => c.estado === 'Cancelado').map(cliRow)], ['Bloqueados', DB.clientes.filter((c) => c.estado === 'Bloqueado').map(cliRow)], ['Routers pendientes', DB.clientes.filter(esPend).map(cliRow)], ['Routers retirados', DB.clientes.filter(esRet).map(cliRow)], ['Todos los clientes', DB.clientes.map(cliRow)]], 'reporte_completo'); break;
       case 'save-cfg': DB.config.empresa = $('#aEmp').value.trim() || 'SPYNET Valenzuela'; DB.config.moneda = $('#aMon').value.trim() || 'Gs.'; save(); render(); toast('Ajustes guardados'); break;
-      case 'backup': download('respaldo_' + today() + '.json', JSON.stringify(DB, null, 1), 'application/json'); toast('Respaldo descargado'); break;
+      case 'archivar': {
+        const y = $('#aAnio') && $('#aAnio').value; if (!y) { toast('No hay años anteriores para archivar', true); break; }
+        const del = DB.movimientos.filter((m) => (m.fecha || '').startsWith(y));
+        if (!del.length) { toast('No hay movimientos de ' + y, true); break; }
+        confirmBox('Archivar año ' + y, `Se descargará un respaldo con los <b>${del.length}</b> movimientos de ${y} y luego se borrarán de este navegador. Si algún día los necesita de nuevo, use <b>Restaurar respaldo</b> con ese archivo: se vuelven a agregar sin borrar lo actual.`, 'Archivar', () => {
+          download('archivo_movimientos_' + y + '.json', JSON.stringify({ archivo: y, config: DB.config, clientes: [], movimientos: del }, null, 1), 'application/json');
+          DB.movimientos = DB.movimientos.filter((m) => !(m.fecha || '').startsWith(y)); save(); render(); toast('Año ' + y + ' archivado');
+        }); break;
+      }
+      case 'backup': DB.config.lastBackup = today(); save(); download('respaldo_' + today() + '.json', JSON.stringify(DB, null, 1), 'application/json'); toast('Respaldo descargado'); break;
       case 'wipe': {
         const w = b.dataset.what;
         confirmBox('Borrar datos', w === 'todo' ? 'Se borrarán <b>todos</b> los clientes y movimientos.' : `Se borrarán todos los <b>${w}</b>.`, 'Borrar', () => {
