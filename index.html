@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SPYNET Valenzuela · Panel de control</title>
+  <meta name="description" content="Sistema de control de ingresos, egresos, clientes y retiro de routers - SPYNET Valenzuela">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="brand-icon" data-icon="wifi"></span>
+      <div>
+        <div class="brand-name" id="brandName">SPYNET Valenzuela</div>
+        <div class="brand-sub">Panel de control</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <a href="#panel" data-view="panel"><span data-icon="grid"></span>Panel general</a>
+      <a href="#movimientos" data-view="movimientos"><span data-icon="wallet"></span>Ingresos y egresos</a>
+      <a href="#clientes" data-view="clientes"><span data-icon="users"></span>Clientes</a>
+      <a href="#routers" data-view="routers"><span data-icon="router"></span>Retiro de routers</a>
+      <div class="nav-sep"></div>
+      <a href="#importar" data-view="importar"><span data-icon="upload"></span>Importar Excel</a>
+      <a href="#ajustes" data-view="ajustes"><span data-icon="sliders"></span>Ajustes</a>
+    </nav>
+    <div class="sidebar-foot">Datos guardados en este navegador</div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="menuBtn" aria-label="Menú"><span data-icon="menu"></span></button>
+      <div>
+        <h1 id="pageTitle">Panel general</h1>
+        <p id="pageSub" class="muted"></p>
+      </div>
+      <div class="topbar-right" id="topActions"></div>
+    </header>
+    <section id="view" class="view"></section>
+  </div>
+
+  <div class="overlay" id="overlay"></div>
+  <div class="modal-wrap" id="modalWrap"><div class="modal" id="modal"></div></div>
+  <div class="toasts" id="toasts"></div>
+
+  <script src="js/xlsx.full.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
