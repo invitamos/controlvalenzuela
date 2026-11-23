@@ -35,7 +35,11 @@
     db: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
     alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
     chart: '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
-    pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>'
+    pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+    cash: '<rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+    transfer: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+    card: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
+    pdf: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>'
   };
   const ic = (n) => `<svg class="ic" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
   function paintIcons(root) {
@@ -66,6 +70,31 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const money = (n) => DB.config.moneda + ' ' + Math.round(Number(n) || 0).toLocaleString('es-PY');
+  // Agrupa el método de pago: Efectivo, Transferencia u otro
+  function grupoMetodo(m) {
+    const s = norm(m && m.metodo);
+    if (!s) return 'Sin especificar';
+    if (/transf|banc|deposit|giro|tigo|personal|billetera|qr|pix/.test(s)) return 'Transferencia';
+    if (/efect|cash|contado|caja/.test(s)) return 'Efectivo';
+    if (/tarj|pos|debito|credito/.test(s)) return 'Tarjeta';
+    return String(m.metodo).trim();
+  }
+  function porMetodo(list) {
+    const g = { Efectivo: { ing: 0, egr: 0, n: 0 }, Transferencia: { ing: 0, egr: 0, n: 0 } };
+    list.forEach((m) => {
+      const k = grupoMetodo(m); g[k] = g[k] || { ing: 0, egr: 0, n: 0 };
+      if (m.tipo === 'Ingreso') g[k].ing += m.monto; else g[k].egr += m.monto; g[k].n++;
+    });
+    return Object.keys(g).map((k) => Object.assign({ metodo: k }, g[k]));
+  }
+  const iconMetodo = (k) => k === 'Efectivo' ? 'cash' : k === 'Transferencia' ? 'transfer' : 'card';
+  function metodoCards(list) {
+    return porMetodo(list).filter((g) => g.n || g.metodo === 'Efectivo' || g.metodo === 'Transferencia').map((g) => `
+      <div class="mcard"><div class="mhead"><span class="${g.metodo === 'Transferencia' ? 'c-orange' : 'c-sky'}">${ic(iconMetodo(g.metodo))}</span><b>${esc(g.metodo)}</b><span class="muted small right">${g.n} mov.</span></div>
+        <div class="mrow"><span>Ingresó</span><b class="c-sky">${money(g.ing)}</b></div>
+        <div class="mrow"><span>Egresó</span><b class="c-orange">${money(g.egr)}</b></div>
+        <div class="mrow tot"><span>Saldo</span><b class="${g.ing - g.egr >= 0 ? 'c-green' : 'c-red'}">${money(g.ing - g.egr)}</b></div></div>`).join('');
+  }
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const fdate = (iso) => { if (!iso) return '—'; const p = iso.split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso; };
   const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -156,7 +185,7 @@
   let PER_PAGE = 5;
   try { PER_PAGE = Number(localStorage.getItem('spynet_por_pagina')) || 5; } catch (e) {}
   const UI = {
-    mov: { q: '', tipo: '', mes: '', page: 1, per: PER_PAGE },
+    mov: { q: '', tipo: '', mes: '', met: '', page: 1, per: PER_PAGE },
     cli: { q: '', tab: 'todos', page: 1, per: PER_PAGE },
     rou: { q: '', tab: 'Pendiente', page: 1, per: PER_PAGE, sel: new Set() },
     imp: { tipo: 'clientes', estadoDef: 'Cancelado', routerDef: 'Pendiente', modo: 'agregar', wb: null, sheet: '', rows: [], headers: [], headerRow: 0, map: {}, fileName: '' }
@@ -242,7 +271,7 @@
     }
     const max = Math.max(1, ...months.map((m) => Math.max(m.i, m.e)));
 
-    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="go-import">${ic('upload')}Importar Excel</button><button class="btn btn-primary" data-act="new-mov">${ic('plus')}Nuevo movimiento</button>`;
+    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="pdf-panel">${ic('pdf')}Informe PDF</button><button class="btn btn-ghost" data-act="go-import">${ic('upload')}Importar Excel</button><button class="btn btn-primary" data-act="new-mov">${ic('plus')}Nuevo movimiento</button>`;
 
     el.innerHTML = `
       <div class="grid kpis">
@@ -256,6 +285,10 @@
         ${kpi('Bloqueados', blo.toLocaleString('es-PY'), 'Servicio suspendido', 'lock', 'c-orange', 'var(--orange)', 'clientes', 'Bloqueado')}
         ${kpi('Routers por retirar', pen.length.toLocaleString('es-PY'), 'Falta retirar el equipo', 'clock', 'c-orange', 'var(--orange)', 'routers', 'Pendiente')}
         ${kpi('Routers retirados', ret.toLocaleString('es-PY'), 'Equipos recuperados', 'router', 'c-green', 'var(--green)', 'routers', 'Retirado')}
+      </div>
+      <div class="card">
+        <div class="card-title">${ic('wallet')}Por método de pago · ${MESES_L[now.getMonth()]} ${now.getFullYear()}<a href="#movimientos" class="right small c-sky" style="font-weight:600">Ver movimientos</a></div>
+        <div class="mgrid flat">${metodoCards(mesMov)}</div>
       </div>
       <div class="grid two-col">
         <div class="card chart-card">
@@ -292,21 +325,23 @@
   /* ---------------- Movimientos ---------------- */
   function filteredMov() {
     const f = UI.mov, q = norm(f.q);
-    return DB.movimientos.filter((m) => (!f.tipo || m.tipo === f.tipo) && (!f.mes || (m.fecha || '').startsWith(f.mes)) &&
+    return DB.movimientos.filter((m) => (!f.tipo || m.tipo === f.tipo) && (!f.met || grupoMetodo(m) === f.met) && (!f.mes || (m.fecha || '').startsWith(f.mes)) &&
       (!q || norm([m.concepto, m.categoria, m.metodo, m.cliente].join(' ')).includes(q)))
       .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   }
   function renderMov(el) {
-    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="exp-mov">${ic('download')}Exportar Excel</button><button class="btn btn-primary" data-act="new-mov">${ic('plus')}Nuevo movimiento</button>`;
+    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="pdf-mov">${ic('pdf')}Descargar PDF</button><button class="btn btn-ghost" data-act="exp-mov">${ic('download')}Exportar Excel</button><button class="btn btn-primary" data-act="new-mov">${ic('plus')}Nuevo movimiento</button>`;
     const f = UI.mov;
     el.innerHTML = `
       <div class="toolbar">
         <div class="search">${ic('search')}<input id="mq" placeholder="Buscar por concepto, categoría, cliente…" value="${esc(f.q)}"></div>
         <select class="input" id="mtipo"><option value="">Todos los tipos</option><option ${f.tipo === 'Ingreso' ? 'selected' : ''}>Ingreso</option><option ${f.tipo === 'Egreso' ? 'selected' : ''}>Egreso</option></select>
+        <select class="input" id="mmet"><option value="">Todos los métodos</option>${Array.from(new Set(['Efectivo', 'Transferencia'].concat(DB.movimientos.map(grupoMetodo)))).map((x) => `<option ${f.met === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
         <input type="month" class="input" id="mmes" value="${f.mes}" title="Filtrar por mes">
-        ${f.q || f.tipo || f.mes ? `<button class="btn btn-ghost btn-sm" data-act="mov-clear">${ic('x')}Limpiar</button>` : ''}
+        ${f.q || f.tipo || f.mes || f.met ? `<button class="btn btn-ghost btn-sm" data-act="mov-clear">${ic('x')}Limpiar</button>` : ''}
       </div>
       <div class="summary" id="msum"></div>
+      <div class="mgrid" id="mmet-cards"></div>
       <div class="card table-card"><div class="table-wrap"><table>
         <thead><tr><th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Categoría</th><th>Cliente</th><th>Método</th><th class="num">Monto</th><th></th></tr></thead>
         <tbody id="mbody"></tbody></table></div><div id="mpager"></div></div>`;
@@ -318,11 +353,12 @@
         <div class="sum"><span class="c-sky">${ic('in')}</span><div><div class="l">Total ingresos</div><div class="v c-sky">${money(i)}</div></div></div>
         <div class="sum"><span class="c-orange">${ic('out')}</span><div><div class="l">Total egresos</div><div class="v c-orange">${money(e)}</div></div></div>
         <div class="sum"><span class="${i - e >= 0 ? 'c-green' : 'c-red'}">${ic('wallet')}</span><div><div class="l">Saldo</div><div class="v ${i - e >= 0 ? 'c-green' : 'c-red'}">${money(i - e)}</div></div></div>`;
+      $('#mmet-cards').innerHTML = metodoCards(list);
       const pages = Math.max(1, Math.ceil(list.length / f.per)); if (f.page > pages) f.page = pages;
       const slice = list.slice((f.page - 1) * f.per, f.page * f.per);
       $('#mbody').innerHTML = slice.map((m) => `<tr>
         <td>${fdate(m.fecha)}</td><td>${badgeTipo(m.tipo)}</td><td class="strong">${esc(m.concepto)}</td>
-        <td>${esc(m.categoria || '—')}</td><td>${esc(m.cliente || '—')}</td><td>${esc(m.metodo || '—')}</td>
+        <td>${esc(m.categoria || '—')}</td><td>${esc(m.cliente || '—')}</td><td>${m.metodo ? `<span class="met">${ic(iconMetodo(grupoMetodo(m)))}${esc(m.metodo)}</span>` : '—'}</td>
         <td class="num ${m.tipo === 'Ingreso' ? 'amount-in' : 'amount-out'}">${m.tipo === 'Ingreso' ? '+' : '−'} ${money(m.monto)}</td>
         <td class="actions"><button class="icon-btn" title="Editar" data-act="edit-mov" data-id="${m.id}">${ic('edit')}</button><button class="icon-btn danger" title="Eliminar" data-act="del-mov" data-id="${m.id}">${ic('trash')}</button></td></tr>`).join('')
         || emptyRow(8, 'wallet', 'No hay movimientos. Agregue uno nuevo o importe desde Excel.');
@@ -332,6 +368,7 @@
     $('#mq').addEventListener('input', (e) => { f.q = e.target.value; f.page = 1; upd(); });
     $('#mtipo').addEventListener('change', (e) => { f.tipo = e.target.value; f.page = 1; renderMov(el); });
     $('#mmes').addEventListener('change', (e) => { f.mes = e.target.value; f.page = 1; renderMov(el); });
+    $('#mmet').addEventListener('change', (e) => { f.met = e.target.value; f.page = 1; renderMov(el); });
   }
   function movForm(m) {
     const isNew = !m; m = m || { tipo: 'Ingreso', fecha: today(), concepto: '', categoria: '', metodo: 'Efectivo', monto: '', cliente: '' };
@@ -378,7 +415,7 @@
       .sort((a, b) => (b.fechaEstado || '').localeCompare(a.fechaEstado || '') || a.nombre.localeCompare(b.nombre));
   }
   function renderCli(el) {
-    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="exp-cli">${ic('download')}Exportar Excel</button><button class="btn btn-primary" data-act="new-cli">${ic('plus')}Nuevo cliente</button>`;
+    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="pdf-cli">${ic('pdf')}Descargar PDF</button><button class="btn btn-ghost" data-act="exp-cli">${ic('download')}Exportar Excel</button><button class="btn btn-primary" data-act="new-cli">${ic('plus')}Nuevo cliente</button>`;
     const f = UI.cli;
     const cnt = (e) => DB.clientes.filter((c) => c.estado === e).length;
     const tabs = [['todos', 'Todos', 'users', DB.clientes.length], ['Activo', 'Activos', 'usercheck', cnt('Activo')], ['Cancelado', 'Cancelados', 'userx', cnt('Cancelado')], ['Bloqueado', 'Bloqueados', 'lock', cnt('Bloqueado')]];
@@ -461,7 +498,7 @@
       .sort((a, b) => f.tab === 'Retirado' ? (b.fechaRetiro || '').localeCompare(a.fechaRetiro || '') : (a.zona || '').localeCompare(b.zona || '') || a.nombre.localeCompare(b.nombre));
   }
   function renderRou(el) {
-    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="exp-rou">${ic('download')}Exportar Excel</button>`;
+    $('#topActions').innerHTML = `<button class="btn btn-ghost" data-act="pdf-rou">${ic('pdf')}Descargar PDF</button><button class="btn btn-ghost" data-act="exp-rou">${ic('download')}Exportar Excel</button>`;
     const f = UI.rou;
     const pen = DB.clientes.filter(esPend).length, ret = DB.clientes.filter(esRet).length;
     const pct = pen + ret ? Math.round(ret * 100 / (pen + ret)) : 0;
@@ -857,9 +894,182 @@
     });
   }
 
+  /* ---------------- Informes PDF ---------------- */
+  const C = { sky: [14, 165, 233], skyD: [3, 105, 161], navy: [12, 74, 110], orange: [249, 115, 22], green: [22, 163, 74], red: [220, 38, 38], yellow: [250, 204, 21], gray: [148, 163, 184], text: [15, 42, 61], muted: [107, 130, 149], soft: [240, 249, 255] };
+  const pdfTxt = (v) => String(v == null ? '' : v).replace(/[\u2212\u2013]/g, '-').replace(/[^\x00-\xFF\u2014\u2026\u2022]/g, '');
+  function pdfNew(title, sub, landscape) {
+    if (!window.jspdf) { toast('No se encontró la librería PDF (js/jspdf.umd.min.js)', true); return null; }
+    const doc = new window.jspdf.jsPDF({ orientation: landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
+    doc.__title = title; doc.__sub = sub || '';
+    doc.__y = 100;
+    return doc;
+  }
+  function pdfHeader(doc) {
+    const W = doc.internal.pageSize.getWidth();
+    doc.setFillColor(...C.skyD); doc.rect(0, 0, W, 70, 'F');
+    doc.setFillColor(...C.orange); doc.rect(0, 70, W, 3, 'F');
+    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+    doc.text(pdfTxt(DB.config.empresa), 36, 32);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
+    doc.text(pdfTxt(doc.__title + (doc.__sub ? '  ·  ' + doc.__sub : '')), 36, 52);
+    const d = new Date();
+    doc.setFontSize(9); doc.text(pdfTxt('Generado: ' + fdate(today()) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')), W - 36, 32, { align: 'right' });
+  }
+  function pdfFinish(doc, file) {
+    const n = doc.internal.getNumberOfPages(), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+    for (let i = 1; i <= n; i++) {
+      doc.setPage(i); pdfHeader(doc);
+      doc.setFontSize(8.5); doc.setTextColor(...C.muted); doc.setFont('helvetica', 'normal');
+      doc.text(pdfTxt(DB.config.empresa + ' · ' + doc.__title), 36, H - 20);
+      doc.text('Página ' + i + ' de ' + n, W - 36, H - 20, { align: 'right' });
+    }
+    doc.save(file + '_' + today() + '.pdf');
+    toast('PDF descargado');
+  }
+  function pdfSection(doc, title) {
+    const H = doc.internal.pageSize.getHeight();
+    if (doc.__y > H - 120) { doc.addPage(); doc.__y = 100; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...C.navy);
+    doc.text(pdfTxt(title), 36, doc.__y);
+    doc.__y += 14;
+  }
+  function pdfCards(doc, items) {
+    const W = doc.internal.pageSize.getWidth(), gap = 10, per = Math.min(4, items.length);
+    const w = (W - 72 - gap * (per - 1)) / per, h = 52;
+    items.forEach((it, i) => {
+      const col = i % per, row = Math.floor(i / per);
+      const x = 36 + col * (w + gap), y = doc.__y + row * (h + gap);
+      doc.setFillColor(...C.soft); doc.roundedRect(x, y, w, h, 8, 8, 'F');
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...C.muted);
+      doc.text(pdfTxt(it.label), x + 12, y + 19);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(...(it.color || C.navy));
+      doc.text(pdfTxt(it.value), x + 12, y + 39);
+    });
+    doc.__y += Math.ceil(items.length / per) * (h + gap) + 14;
+  }
+  const BADGE = { Cancelado: [C.red, [255, 255, 255]], Bloqueado: [C.orange, [255, 255, 255]], Activo: [C.green, [255, 255, 255]], Pendiente: [C.yellow, [66, 32, 6]], Retirado: [C.skyD, [255, 255, 255]], 'No aplica': [C.gray, [255, 255, 255]], Ingreso: [C.sky, [255, 255, 255]], Egreso: [C.orange, [255, 255, 255]] };
+  function pdfTable(doc, head, body, opts) {
+    opts = opts || {};
+    doc.autoTable({
+      head: [head.map(pdfTxt)], body: body.map((r) => r.map(pdfTxt)), startY: doc.__y, theme: 'plain',
+      margin: { left: 36, right: 36, top: 92, bottom: 40 },
+      styles: { font: 'helvetica', fontSize: opts.fontSize || 8.5, cellPadding: { top: 5, bottom: 5, left: 6, right: 6 }, textColor: C.text, valign: 'middle', overflow: 'linebreak' },
+      headStyles: { fillColor: C.sky, textColor: 255, fontStyle: 'bold', fontSize: 8.5 },
+      footStyles: { fillColor: C.soft, textColor: C.navy, fontStyle: 'bold' },
+      foot: opts.foot ? [opts.foot.map(pdfTxt)] : undefined,
+      columnStyles: opts.columnStyles || {},
+      showFoot: 'lastPage',
+      didParseCell: (d) => {
+        const cs = (opts.columnStyles || {})[d.column.index];
+        if (d.section !== 'body') { if (cs && cs.halign) d.cell.styles.halign = cs.halign; return; }
+        const v = d.cell.raw;
+        if ((opts.badgeCols || []).includes(d.column.index) && BADGE[v]) {
+          d.cell.styles.fillColor = BADGE[v][0]; d.cell.styles.textColor = BADGE[v][1]; d.cell.styles.fontStyle = 'bold'; d.cell.styles.halign = 'center';
+        }
+        if (opts.onCell) opts.onCell(d);
+      }
+    });
+    doc.__y = doc.lastAutoTable.finalY + 24;
+  }
+  const descFiltro = () => {
+    const f = UI.mov, p = [];
+    if (f.mes) { const [y, m] = f.mes.split('-'); p.push(MESES_L[Number(m) - 1] + ' ' + y); } else p.push('Todos los meses');
+    if (f.tipo) p.push(f.tipo + 's'); if (f.met) p.push(f.met); if (f.q) p.push('Búsqueda: ' + f.q);
+    return p.join(' · ');
+  };
+  function metodoTable(doc, list) {
+    const g = porMetodo(list).filter((x) => x.n || x.metodo === 'Efectivo' || x.metodo === 'Transferencia');
+    const ti = g.reduce((a, x) => a + x.ing, 0), te = g.reduce((a, x) => a + x.egr, 0), tn = g.reduce((a, x) => a + x.n, 0);
+    pdfTable(doc, ['Método de pago', 'Cant.', 'Ingresó', 'Egresó', 'Saldo'],
+      g.map((x) => [x.metodo, x.n, money(x.ing), money(x.egr), money(x.ing - x.egr)]),
+      { foot: ['Total', tn, money(ti), money(te), money(ti - te)], columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'center' }, 2: { halign: 'right', textColor: C.skyD }, 3: { halign: 'right', textColor: C.orange }, 4: { halign: 'right', fontStyle: 'bold' } } });
+  }
+  function pdfMov() {
+    const list = filteredMov().slice().sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+    const doc = pdfNew('Informe de ingresos y egresos', descFiltro(), true); if (!doc) return;
+    const i = list.filter((m) => m.tipo === 'Ingreso').reduce((a, m) => a + m.monto, 0), e = list.filter((m) => m.tipo === 'Egreso').reduce((a, m) => a + m.monto, 0);
+    pdfSection(doc, 'Resumen');
+    pdfCards(doc, [{ label: 'Total ingresos', value: money(i), color: C.sky }, { label: 'Total egresos', value: money(e), color: C.orange }, { label: 'Saldo', value: money(i - e), color: i - e >= 0 ? C.green : C.red }, { label: 'Movimientos', value: String(list.length), color: C.navy }]);
+    pdfSection(doc, 'Por método de pago'); metodoTable(doc, list);
+    pdfSection(doc, 'Detalle de movimientos');
+    pdfTable(doc, ['Fecha', 'Tipo', 'Concepto', 'Categoría', 'Cliente', 'Método', 'Monto'],
+      list.map((m) => [fdate(m.fecha), m.tipo, m.concepto, m.categoria || '—', m.cliente || '—', m.metodo || '—', (m.tipo === 'Ingreso' ? '+ ' : '- ') + money(m.monto)]),
+      { badgeCols: [1], foot: ['', '', '', '', '', 'Saldo', money(i - e)], columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 60 }, 6: { halign: 'right', fontStyle: 'bold', cellWidth: 95 } },
+        onCell: (d) => { if (d.column.index === 6) d.cell.styles.textColor = String(d.cell.raw).startsWith('+') ? C.skyD : C.orange; } });
+    pdfFinish(doc, 'informe_movimientos');
+  }
+  function cliPdfCols(list, extra) {
+    const has = (k) => list.some((c) => c[k] !== '' && c[k] != null);
+    const cols = [['Código', (c) => c.codigo || '—', 'codigo'], ['Cliente', (c) => c.nombre], ['Dirección', (c) => c.direccion || '—', 'direccion'], ['Teléfono', (c) => c.telefono || '—', 'telefono'], ['Barrio', (c) => c.zona || '—', 'zona'], ['Documento', (c) => c.documento || '—', 'documento'], ['Plan', (c) => c.plan || '—', 'plan'], ['Cuota', (c) => c.cuota ? money(c.cuota) : '—', 'cuota'], ['Vence', (c) => c.vencimiento || '—', 'vencimiento'], ['Estado', (c) => c.estado], ['Fecha', (c) => fdate(c.fechaEstado), 'fechaEstado']].concat(extra || []);
+    return cols.filter((x) => !x[2] || has(x[2]));
+  }
+  function pdfCli() {
+    const list = filteredCli(), f = UI.cli;
+    const t = f.tab === 'todos' ? 'Todos los clientes' : f.tab === 'Activo' ? 'Clientes activos' : f.tab === 'Cancelado' ? 'Clientes cancelados' : 'Clientes bloqueados';
+    const doc = pdfNew('Informe de clientes', t + (f.q ? ' · Búsqueda: ' + f.q : ''), true); if (!doc) return;
+    const cnt = (e) => list.filter((c) => c.estado === e).length;
+    pdfSection(doc, 'Resumen');
+    pdfCards(doc, [{ label: 'Clientes en el informe', value: String(list.length), color: C.navy }, { label: 'Activos', value: String(cnt('Activo')), color: C.green }, { label: 'Cancelados', value: String(cnt('Cancelado')), color: C.red }, { label: 'Bloqueados', value: String(cnt('Bloqueado')), color: C.orange }]);
+    const cols = cliPdfCols(list, [['Router', (c) => c.estado === 'Activo' && c.router === 'Pendiente' ? 'No aplica' : c.router]]);
+    pdfSection(doc, 'Detalle · ' + t);
+    pdfTable(doc, ['#'].concat(cols.map((x) => x[0])), list.map((c, i) => [i + 1].concat(cols.map((x) => x[1](c)))),
+      { fontSize: 8, badgeCols: cols.map((x, i) => (x[0] === 'Estado' || x[0] === 'Router') ? i + 1 : -1), columnStyles: { 0: { cellWidth: 26, textColor: C.muted } } });
+    pdfFinish(doc, 'informe_' + (f.tab === 'todos' ? 'clientes' : f.tab.toLowerCase() + 's'));
+  }
+  function pdfRou() {
+    const f = UI.rou, list = filteredRou();
+    const pen = DB.clientes.filter(esPend).length, ret = DB.clientes.filter(esRet).length;
+    const t = f.tab === 'Pendiente' ? 'Routers que falta retirar' : 'Routers ya retirados';
+    const doc = pdfNew('Informe de retiro de routers', t, true); if (!doc) return;
+    pdfSection(doc, 'Resumen');
+    pdfCards(doc, [{ label: 'Falta retirar', value: String(pen), color: C.orange }, { label: 'Ya retirados', value: String(ret), color: C.green }, { label: 'Avance de retiro', value: (pen + ret ? Math.round(ret * 100 / (pen + ret)) : 0) + '%', color: C.sky }, { label: 'En este informe', value: String(list.length), color: C.navy }]);
+    const cols = [['Cliente', (c) => c.nombre], ['Código', (c) => c.codigo || '—'], ['Dirección', (c) => c.direccion || '—'], ['Barrio', (c) => c.zona || '—'], ['Teléfono', (c) => c.telefono || '—'], ['Estado', (c) => c.estado], ['Router', (c) => c.router]];
+    if (f.tab === 'Retirado') cols.push(['Fecha retiro', (c) => fdate(c.fechaRetiro)]);
+    else cols.push(['Firma / Obs.', () => '']);
+    // Agrupado por barrio para facilitar la ruta de retiro
+    const barrios = {}; list.forEach((c) => { const b = c.zona || 'Sin barrio'; (barrios[b] = barrios[b] || []).push(c); });
+    Object.keys(barrios).sort().forEach((b) => {
+      pdfSection(doc, b + ' (' + barrios[b].length + ')');
+      pdfTable(doc, ['#'].concat(cols.map((x) => x[0])), barrios[b].map((c, i) => [i + 1].concat(cols.map((x) => x[1](c)))),
+        { fontSize: 8, badgeCols: [6, 7], columnStyles: { 0: { cellWidth: 24, textColor: C.muted }, 1: { fontStyle: 'bold' }, 8: { cellWidth: f.tab === 'Retirado' ? 70 : 110 } } });
+    });
+    if (!list.length) { doc.setFontSize(10); doc.setTextColor(...C.muted); doc.text('No hay registros en esta lista.', 36, doc.__y); }
+    pdfFinish(doc, f.tab === 'Pendiente' ? 'routers_falta_retirar' : 'routers_retirados');
+  }
+  function pdfPanel() {
+    const now = new Date(), ym = today().slice(0, 7), mesTxt = MESES_L[now.getMonth()] + ' ' + now.getFullYear();
+    const mes = DB.movimientos.filter((m) => (m.fecha || '').startsWith(ym));
+    const sum = (l, t) => l.filter((m) => m.tipo === t).reduce((a, m) => a + m.monto, 0);
+    const doc = pdfNew('Informe general', mesTxt); if (!doc) return;
+    pdfSection(doc, 'Finanzas del mes · ' + mesTxt);
+    pdfCards(doc, [{ label: 'Ingresos del mes', value: money(sum(mes, 'Ingreso')), color: C.sky }, { label: 'Egresos del mes', value: money(sum(mes, 'Egreso')), color: C.orange }, { label: 'Saldo del mes', value: money(sum(mes, 'Ingreso') - sum(mes, 'Egreso')), color: sum(mes, 'Ingreso') - sum(mes, 'Egreso') >= 0 ? C.green : C.red }, { label: 'Saldo total', value: money(sum(DB.movimientos, 'Ingreso') - sum(DB.movimientos, 'Egreso')), color: sum(DB.movimientos, 'Ingreso') - sum(DB.movimientos, 'Egreso') >= 0 ? C.navy : C.red }]);
+    pdfSection(doc, 'Por método de pago · ' + mesTxt); metodoTable(doc, mes);
+    pdfSection(doc, 'Últimos 6 meses');
+    const rows = [];
+    for (let k = 5; k >= 0; k--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - k, 1), key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      const l = DB.movimientos.filter((m) => (m.fecha || '').startsWith(key)), pm = porMetodo(l);
+      const ef = pm.find((x) => x.metodo === 'Efectivo'), tr = pm.find((x) => x.metodo === 'Transferencia');
+      rows.push([MESES_L[d.getMonth()] + ' ' + d.getFullYear(), money(ef.ing), money(tr.ing), money(sum(l, 'Ingreso')), money(sum(l, 'Egreso')), money(sum(l, 'Ingreso') - sum(l, 'Egreso'))]);
+    }
+    pdfTable(doc, ['Mes', 'Ingreso efectivo', 'Ingreso transf.', 'Total ingresos', 'Total egresos', 'Saldo'], rows,
+      { columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right', textColor: C.skyD }, 4: { halign: 'right', textColor: C.orange }, 5: { halign: 'right', fontStyle: 'bold' } } });
+    const cnt = (e) => DB.clientes.filter((c) => c.estado === e).length;
+    const pen = DB.clientes.filter(esPend), ret = DB.clientes.filter(esRet).length;
+    pdfSection(doc, 'Clientes y routers');
+    pdfCards(doc, [{ label: 'Activos', value: String(cnt('Activo')), color: C.green }, { label: 'Cancelados', value: String(cnt('Cancelado')), color: C.red }, { label: 'Bloqueados', value: String(cnt('Bloqueado')), color: C.orange }, { label: 'Total clientes', value: String(DB.clientes.length), color: C.navy },
+      { label: 'Routers por retirar', value: String(pen.length), color: C.orange }, { label: 'Routers retirados', value: String(ret), color: C.green }, { label: 'Avance de retiro', value: (pen.length + ret ? Math.round(ret * 100 / (pen.length + ret)) : 0) + '%', color: C.sky }]);
+    if (pen.length) {
+      pdfSection(doc, 'Routers que falta retirar (' + pen.length + ')');
+      pdfTable(doc, ['#', 'Cliente', 'Dirección', 'Barrio', 'Teléfono', 'Estado'], pen.slice().sort((a, b) => (a.zona || '').localeCompare(b.zona || '') || a.nombre.localeCompare(b.nombre)).map((c, i) => [i + 1, c.nombre, c.direccion || '—', c.zona || '—', c.telefono || '—', c.estado]),
+        { fontSize: 8, badgeCols: [5], columnStyles: { 0: { cellWidth: 24, textColor: C.muted }, 1: { fontStyle: 'bold' } } });
+    }
+    pdfFinish(doc, 'informe_general');
+  }
+
   /* ---------------- Exportar ---------------- */
   const cliRow = (c) => ({ 'Código': c.codigo, 'Nombre': c.nombre, 'Documento': c.documento, 'Teléfono': c.telefono, 'Dirección': c.direccion, 'Zona': c.zona, 'Plan': c.plan, 'Cuota': c.cuota || '', 'Vencimiento': c.vencimiento || '', 'Estado': c.estado, 'Fecha estado': fdate(c.fechaEstado).replace('—', ''), 'Router': c.router, 'Fecha retiro': fdate(c.fechaRetiro).replace('—', ''), 'Observación': c.observacion });
-  const movRow = (m) => ({ 'Fecha': fdate(m.fecha), 'Tipo': m.tipo, 'Concepto': m.concepto, 'Categoría': m.categoria, 'Cliente': m.cliente, 'Método': m.metodo, 'Monto': m.monto });
+  const movRow = (m) => ({ 'Fecha': fdate(m.fecha), 'Tipo': m.tipo, 'Concepto': m.concepto, 'Categoría': m.categoria, 'Cliente': m.cliente, 'Método': m.metodo, 'Grupo': grupoMetodo(m), 'Monto': m.monto });
   function exportXLSX(sheets, name) {
     const wb = XLSX.utils.book_new();
     sheets.forEach(([title, rows]) => {
@@ -890,7 +1100,7 @@
       case 'new-mov': movForm(); break;
       case 'edit-mov': movForm(DB.movimientos.find((m) => m.id === id)); break;
       case 'del-mov': confirmBox('Eliminar movimiento', 'Esta acción no se puede deshacer.', 'Eliminar', () => { DB.movimientos = DB.movimientos.filter((m) => m.id !== id); save(); render(); toast('Movimiento eliminado'); }); break;
-      case 'mov-clear': UI.mov = Object.assign(UI.mov, { q: '', tipo: '', mes: '', page: 1 }); render(); break;
+      case 'mov-clear': UI.mov = Object.assign(UI.mov, { q: '', tipo: '', mes: '', met: '', page: 1 }); render(); break;
       case 'new-cli': cliForm(); break;
       case 'edit-cli': cliForm(DB.clientes.find((c) => c.id === id)); break;
       case 'del-cli': confirmBox('Eliminar cliente', 'Esta acción no se puede deshacer.', 'Eliminar', () => { DB.clientes = DB.clientes.filter((c) => c.id !== id); save(); render(); toast('Cliente eliminado'); }); break;
@@ -903,6 +1113,10 @@
       case 'imp-tipo': UI.imp.tipo = b.dataset.tipo; if (UI.imp.wb) loadSheet(); renderImp($('#view')); break;
       case 'tpl-cli': exportXLSX([['Clientes', [{ 'Código': '1001', 'Nombre': 'Juan Pérez', 'CI': '1234567', 'Teléfono': '0981 123456', 'Dirección': 'Calle 1 c/ Calle 2', 'Barrio': 'Centro', 'Plan': '50 Mbps', 'Estado': 'Cancelado', 'Fecha': '15/11/2026', 'Router': 'Pendiente', 'Fecha retiro': '', 'Observación': '' }, { 'Código': '1002', 'Nombre': 'María Gómez', 'CI': '2345678', 'Teléfono': '0982 654321', 'Dirección': 'Av. Principal 123', 'Barrio': 'San José', 'Plan': '30 Mbps', 'Estado': 'Bloqueado', 'Fecha': '20/11/2026', 'Router': 'Retirado', 'Fecha retiro': '22/11/2026', 'Observación': 'Falta de pago' }]]], 'plantilla_clientes'); break;
       case 'tpl-mov': exportXLSX([['Movimientos', [{ 'Fecha': '01/11/2026', 'Tipo': 'Ingreso', 'Concepto': 'Cobro mensualidad', 'Categoría': 'Mensualidad', 'Cliente': 'Juan Pérez', 'Método': 'Efectivo', 'Monto': 150000 }, { 'Fecha': '05/11/2026', 'Tipo': 'Egreso', 'Concepto': 'Compra de cable', 'Categoría': 'Materiales', 'Cliente': '', 'Método': 'Transferencia', 'Monto': 450000 }]]], 'plantilla_movimientos'); break;
+      case 'pdf-mov': pdfMov(); break;
+      case 'pdf-cli': pdfCli(); break;
+      case 'pdf-rou': pdfRou(); break;
+      case 'pdf-panel': pdfPanel(); break;
       case 'exp-mov': exportXLSX([['Movimientos', filteredMov().map(movRow)]], 'movimientos'); break;
       case 'exp-cli': exportXLSX([[UI.cli.tab === 'todos' ? 'Clientes' : UI.cli.tab + 's', filteredCli().map(cliRow)]], 'clientes_' + (UI.cli.tab === 'todos' ? 'todos' : UI.cli.tab.toLowerCase() + 's')); break;
       case 'exp-rou': exportXLSX([['Falta retirar', DB.clientes.filter(esPend).map(cliRow)], ['Ya retirados', DB.clientes.filter(esRet).map(cliRow)]], 'routers'); break;
